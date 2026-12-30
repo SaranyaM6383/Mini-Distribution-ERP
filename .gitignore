@@ -1,0 +1,20 @@
+# Build output
+**/bin/
+**/obj/
+**/node_modules/
+**/dist/
+**/dist-ssr/
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+**/secrets.json
+
+# Local tools and logs
+*.log
+.vs/
+.idea/
+.DS_Store
+*.user
+*.suo

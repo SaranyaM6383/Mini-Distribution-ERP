@@ -16,7 +16,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261228013503_AddProductStatus";
+    public override string LastMigrationId => "20261229080216_AddCollectionDetails";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -26,6 +26,42 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
             .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
         NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
+
+        modelBuilder.Entity("backend.Models.AdminUser", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uuid");
+
+                b.Property<DateTime>("CreatedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("Email")
+                    .IsRequired()
+                    .HasMaxLength(254)
+                    .HasColumnType("character varying(254)");
+
+                b.Property<string>("NormalizedEmail")
+                    .IsRequired()
+                    .HasMaxLength(254)
+                    .HasColumnType("character varying(254)");
+
+                b.Property<string>("PasswordHash")
+                    .IsRequired()
+                    .HasColumnType("text");
+
+                b.Property<string>("Role")
+                    .IsRequired()
+                    .HasMaxLength(32)
+                    .HasColumnType("character varying(32)");
+
+                b.HasKey("Id");
+
+                b.HasIndex("NormalizedEmail")
+                    .IsUnique();
+
+                b.ToTable("AdminUsers");
+            });
 
         modelBuilder.Entity("backend.Models.Category", b =>
             {
@@ -72,7 +108,24 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Property<int>("CustomerId")
                     .HasColumnType("integer");
 
+                b.Property<string>("IdempotencyKey")
+                    .HasMaxLength(100)
+                    .HasColumnType("character varying(100)");
+
+                b.Property<string>("Notes")
+                    .HasColumnType("text");
+
+                b.Property<string>("PaymentMode")
+                    .IsRequired()
+                    .HasMaxLength(50)
+                    .HasColumnType("character varying(50)");
+
                 b.HasKey("Id");
+
+                b.HasIndex("CustomerId");
+
+                b.HasIndex("IdempotencyKey")
+                    .IsUnique();
 
                 b.ToTable("Collections");
             });
@@ -146,17 +199,83 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
 
                 NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(id);
 
-                b.Property<int>("ProductId")
+                b.Property<DateTime>("CreatedAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<decimal>("GrandTotal")
+                    .HasColumnType("numeric");
+
+                b.Property<string>("IdempotencyKey")
+                    .HasMaxLength(100)
+                    .HasColumnType("character varying(100)");
+
+                b.Property<string>("InvoiceNumber")
+                    .IsRequired()
+                    .HasMaxLength(80)
+                    .HasColumnType("character varying(80)");
+
+                b.Property<string>("Notes")
+                    .HasColumnType("text");
+
+                b.Property<int?>("ProductId")
                     .HasColumnType("integer");
 
                 b.Property<DateTime>("PurchaseDate")
                     .HasColumnType("timestamp with time zone");
 
-                b.Property<int>("Quantity")
+                b.Property<int?>("Quantity")
                     .HasColumnType("integer");
+
+                b.Property<decimal>("SubTotal")
+                    .HasColumnType("numeric");
 
                 b.Property<int>("SupplierId")
                     .HasColumnType("integer");
+
+                b.Property<decimal?>("TotalAmount")
+                    .HasColumnType("numeric");
+
+                b.Property<decimal>("TotalTax")
+                    .HasColumnType("numeric");
+
+                b.Property<decimal?>("UnitPrice")
+                    .HasColumnType("numeric");
+
+                b.HasKey("Id");
+
+                b.HasIndex("IdempotencyKey")
+                    .IsUnique();
+
+                b.HasIndex("InvoiceNumber")
+                    .IsUnique();
+
+                b.HasIndex("SupplierId", "PurchaseDate");
+
+                b.ToTable("Purchases");
+            });
+
+        modelBuilder.Entity("backend.Models.PurchaseItem", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("integer");
+
+                NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(id);
+
+                b.Property<int>("ProductId")
+                    .HasColumnType("integer");
+
+                b.Property<int>("PurchaseId")
+                    .HasColumnType("integer");
+
+                b.Property<int>("Quantity")
+                    .HasColumnType("integer");
+
+                b.Property<decimal>("TaxAmount")
+                    .HasColumnType("numeric");
+
+                b.Property<decimal>("TaxPercentage")
+                    .HasColumnType("numeric");
 
                 b.Property<decimal>("TotalAmount")
                     .HasColumnType("numeric");
@@ -166,7 +285,11 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
 
                 b.HasKey("Id");
 
-                b.ToTable("Purchases");
+                b.HasIndex("ProductId");
+
+                b.HasIndex("PurchaseId");
+
+                b.ToTable("PurchaseItems");
             });
 
         modelBuilder.Entity("backend.Models.Sale", b =>
@@ -177,12 +300,78 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
 
                 NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(id);
 
+                b.Property<decimal?>("BalanceAmount")
+                    .HasColumnType("numeric");
+
+                b.Property<DateTime>("CreatedAt")
+                    .HasColumnType("timestamp with time zone");
+
                 b.Property<int>("CustomerId")
                     .HasColumnType("integer");
+
+                b.Property<decimal>("GrandTotal")
+                    .HasColumnType("numeric");
+
+                b.Property<string>("IdempotencyKey")
+                    .HasMaxLength(100)
+                    .HasColumnType("character varying(100)");
+
+                b.Property<string>("InvoiceNumber")
+                    .IsRequired()
+                    .HasMaxLength(80)
+                    .HasColumnType("character varying(80)");
+
+                b.Property<string>("Notes")
+                    .HasColumnType("text");
+
+                b.Property<decimal?>("PaidAmount")
+                    .HasColumnType("numeric");
 
                 b.Property<string>("PaymentType")
                     .IsRequired()
                     .HasColumnType("text");
+
+                b.Property<int?>("ProductId")
+                    .HasColumnType("integer");
+
+                b.Property<int?>("Quantity")
+                    .HasColumnType("integer");
+
+                b.Property<DateTime>("SaleDate")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<decimal>("SubTotal")
+                    .HasColumnType("numeric");
+
+                b.Property<decimal?>("TotalAmount")
+                    .HasColumnType("numeric");
+
+                b.Property<decimal>("TotalTax")
+                    .HasColumnType("numeric");
+
+                b.Property<decimal?>("UnitPrice")
+                    .HasColumnType("numeric");
+
+                b.HasKey("Id");
+
+                b.HasIndex("IdempotencyKey")
+                    .IsUnique();
+
+                b.HasIndex("InvoiceNumber")
+                    .IsUnique();
+
+                b.HasIndex("CustomerId", "SaleDate");
+
+                b.ToTable("Sales");
+            });
+
+        modelBuilder.Entity("backend.Models.SaleItem", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("integer");
+
+                NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(id);
 
                 b.Property<int>("ProductId")
                     .HasColumnType("integer");
@@ -190,8 +379,14 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Property<int>("Quantity")
                     .HasColumnType("integer");
 
-                b.Property<DateTime>("SaleDate")
-                    .HasColumnType("timestamp with time zone");
+                b.Property<int>("SaleId")
+                    .HasColumnType("integer");
+
+                b.Property<decimal>("TaxAmount")
+                    .HasColumnType("numeric");
+
+                b.Property<decimal>("TaxPercentage")
+                    .HasColumnType("numeric");
 
                 b.Property<decimal>("TotalAmount")
                     .HasColumnType("numeric");
@@ -201,7 +396,11 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
 
                 b.HasKey("Id");
 
-                b.ToTable("Sales");
+                b.HasIndex("ProductId");
+
+                b.HasIndex("SaleId");
+
+                b.ToTable("SaleItems");
             });
 
         modelBuilder.Entity("backend.Models.Supplier", b =>
@@ -227,6 +426,73 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("Id");
 
                 b.ToTable("Suppliers");
+            });
+
+        modelBuilder.Entity("backend.Models.Collection", b =>
+            {
+                b.HasOne("backend.Models.Customer", null)
+                    .WithMany()
+                    .HasForeignKey("CustomerId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("backend.Models.Purchase", b =>
+            {
+                b.HasOne("backend.Models.Supplier", null)
+                    .WithMany()
+                    .HasForeignKey("SupplierId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("backend.Models.PurchaseItem", b =>
+            {
+                b.HasOne("backend.Models.Product", null)
+                    .WithMany()
+                    .HasForeignKey("ProductId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("backend.Models.Purchase", null)
+                    .WithMany("Items")
+                    .HasForeignKey("PurchaseId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("backend.Models.Sale", b =>
+            {
+                b.HasOne("backend.Models.Customer", null)
+                    .WithMany()
+                    .HasForeignKey("CustomerId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("backend.Models.SaleItem", b =>
+            {
+                b.HasOne("backend.Models.Product", null)
+                    .WithMany()
+                    .HasForeignKey("ProductId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("backend.Models.Sale", null)
+                    .WithMany("Items")
+                    .HasForeignKey("SaleId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("backend.Models.Purchase", b =>
+            {
+                b.Navigation("Items");
+            });
+
+        modelBuilder.Entity("backend.Models.Sale", b =>
+            {
+                b.Navigation("Items");
             });
 #pragma warning restore 612, 618
     }

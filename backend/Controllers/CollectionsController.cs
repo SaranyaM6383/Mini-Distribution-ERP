@@ -17,38 +17,59 @@ namespace backend.Controllers
         }
 
         [HttpGet]
-        public async Task<IActionResult> GetCollections()
+        public async Task<IActionResult> GetCollections(CancellationToken cancellationToken)
         {
-            return Ok(await _context.Collections.ToListAsync());
+            var collections = await _context.Collections
+                .AsNoTracking()
+                .OrderByDescending(collection => collection.CollectionDate)
+                .ThenByDescending(collection => collection.Id)
+                .ToListAsync(cancellationToken);
+
+            return Ok(collections);
         }
 
         [HttpPost]
-        public async Task<IActionResult> CreateCollection(CollectionRequest request)
+        public async Task<IActionResult> CreateCollection(
+            CollectionRequest request,
+            CancellationToken cancellationToken)
         {
-            if (request.Amount <= 0)
-                return BadRequest("Amount must be greater than zero");
+            if (request.CustomerId <= 0 || request.Amount <= 0)
+                return BadRequest("A customer and an amount greater than zero are required.");
 
-            var customer = await _context.Customers
-                .FindAsync(request.CustomerId);
+            await using var transaction =
+                await _context.Database.BeginTransactionAsync(cancellationToken);
 
-            if (customer == null)
-                return NotFound("Customer not found");
+            var customerExists = await _context.Customers
+                .AnyAsync(customer => customer.Id == request.CustomerId, cancellationToken);
+            if (!customerExists)
+                return NotFound("Customer not found.");
 
-            if (request.Amount > customer.OutstandingAmount)
-                return BadRequest("Amount exceeds outstanding balance");
+            var updatedRows = await _context.Customers
+                .Where(customer =>
+                    customer.Id == request.CustomerId &&
+                    customer.OutstandingAmount >= request.Amount)
+                .ExecuteUpdateAsync(
+                    setters => setters.SetProperty(
+                        customer => customer.OutstandingAmount,
+                        customer => customer.OutstandingAmount - request.Amount),
+                    cancellationToken);
+            if (updatedRows != 1)
+                return BadRequest("Amount exceeds outstanding balance.");
+
+            var collectionDate = request.CollectionDate.HasValue
+                ? DateTime.SpecifyKind(request.CollectionDate.Value, DateTimeKind.Utc)
+                : DateTime.UtcNow;
 
             var collection = new Collection
             {
                 CustomerId = request.CustomerId,
                 Amount = request.Amount,
-                CollectionDate = DateTime.UtcNow
+                CollectionDate = collectionDate
             };
 
-            customer.OutstandingAmount -= request.Amount;
-
             _context.Collections.Add(collection);
-
-            await _context.SaveChangesAsync();
+            await _context.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
 
             return Ok(collection);
         }
@@ -58,5 +79,6 @@ namespace backend.Controllers
     {
         public int CustomerId { get; set; }
         public decimal Amount { get; set; }
+        public DateTime? CollectionDate { get; set; }
     }
 }

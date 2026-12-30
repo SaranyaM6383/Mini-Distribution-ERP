@@ -1,60 +1,33 @@
-import { useEffect, useState } from "react";
-import type { FormEvent, ReactNode } from "react";
+import { useCallback, useEffect, useState } from "react";
+import type { FormEvent } from "react";
 import {
   LayoutDashboard, Package, Users, Truck, ShoppingCart,
   Receipt, Wallet, BarChart3, Layers, Boxes, Menu, X,
-  Plus, Search, Pencil, Archive, RotateCcw, LogOut,
-  Trash2, Eye, RefreshCw, AlertCircle, CheckCircle
+  Plus, Search, LogOut, RefreshCw,
+  AlertCircle, CheckCircle
 } from "lucide-react";
 import "./App.css";
-
-const API = "http://localhost:5036/api";
-
-type Page =
-  | "Dashboard" | "Categories" | "Products" | "Customers"
-  | "Suppliers" | "Purchases" | "Sales" | "Inventory"
-  | "Collections" | "Reports";
-
-type Item = {
-  id: number;
-  name: string;
-  code?: string;
-  description?: string;
-  category?: string;
-  categoryId?: number;
-  unit?: string;
-  phone?: string;
-  address?: string;
-  contactPerson?: string;
-  purchasePrice?: number;
-  sellingPrice?: number;
-  stock?: number;
-  outstandingAmount?: number;
-  isActive?: boolean;
-};
-
-type Transaction = {
-  id: number;
-  productId?: number;
-  customerId?: number;
-  supplierId?: number;
-  quantity?: number;
-  unitPrice?: number;
-  totalAmount?: number;
-  amount?: number;
-  paymentType?: string;
-  purchaseDate?: string;
-  saleDate?: string;
-  collectionDate?: string;
-  invoiceNumber?: string;
-  receiptNumber?: string;
-};
-
-type Line = {
-  productId: string;
-  quantity: string;
-  unitPrice: string;
-};
+import { api } from "./services/api";
+import LoginPage from "./features/auth/LoginPage";
+import { useAuth } from "./features/auth/AuthContext";
+import type { Item, Page, Transaction } from "./types/erp";
+import {
+  active,
+  Actions,
+  dateText,
+  Field,
+  formatId,
+  money,
+  Status,
+  Table,
+} from "./components/common/CommonUi";
+import DashboardPage from "./pages/dashboard/DashboardPage";
+import CategoriesPage from "./pages/categories/CategoriesPage";
+import ProductsPage from "./pages/products/ProductsPage";
+import type { ProductFormValues } from "./pages/products/ProductBasicStep";
+import PurchasesPage from "./pages/purchases/PurchasesPage";
+import SalesPage from "./pages/sales/SalesPage";
+import InstallPwaButton from "./components/common/InstallPwaButton";
 
 const navigation = [
   { name: "Dashboard", icon: LayoutDashboard },
@@ -83,72 +56,14 @@ const emptyMaster = {
   sellingPrice: "",
 };
 
-const newLine = (): Line => ({
-  productId: "",
-  quantity: "1",
-  unitPrice: "",
-});
-
-const money = (value: number = 0) =>
-  new Intl.NumberFormat("en-IN", {
-    style: "currency",
-    currency: "INR",
-    maximumFractionDigits: 2,
-  }).format(value);
-
-const dateText = (value?: string) =>
-  value ? new Date(value).toLocaleDateString("en-IN") : "-";
-
-const active = (item: Item) => item.isActive !== false;
-
-async function api<T>(
-  endpoint: string,
-  options: RequestInit = {}
-): Promise<T> {
-  const response = await fetch(`${API}/${endpoint}`, {
-    ...options,
-    headers: {
-      "Content-Type": "application/json",
-      ...options.headers,
-    },
-  });
-
-  const raw = await response.text();
-
-  let data: unknown = null;
-
-  try {
-    data = raw ? JSON.parse(raw) : null;
-  } catch {
-    data = raw;
-  }
-
-  if (!response.ok) {
-    let message = `Request failed (${response.status})`;
-
-    if (typeof data === "string" && data) {
-      message = data;
-    } else if (data && typeof data === "object") {
-      const obj = data as Record<string, unknown>;
-
-      if (typeof obj.message === "string") {
-        message = obj.message;
-      } else if (typeof obj.title === "string") {
-        message = obj.title;
-      } else if (obj.errors && typeof obj.errors === "object") {
-        message = Object.values(obj.errors)
-          .flat()
-          .join(", ");
-      }
-    }
-
-    throw new Error(message);
-  }
-
-  return data as T;
-}
-
 function App() {
+  const {
+    status: authStatus,
+    user,
+    notice: sessionNotice,
+    login,
+    logout,
+  } = useAuth();
   const [page, setPage] = useState<Page>("Dashboard");
   const [sidebar, setSidebar] = useState(false);
 
@@ -163,6 +78,7 @@ function App() {
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [togglingId, setTogglingId] = useState<number | null>(null);
   const [unavailable, setUnavailable] = useState<string[]>([]);
 
   const [notice, setNotice] = useState<{
@@ -172,31 +88,34 @@ function App() {
 
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("all");
+  const [categoryFilter, setCategoryFilter] = useState("all");
 
   const [showMaster, setShowMaster] = useState(false);
   const [editing, setEditing] = useState<Item | null>(null);
   const [master, setMaster] = useState(emptyMaster);
-
-  const [partyId, setPartyId] = useState("");
-  const [paymentType, setPaymentType] = useState("Cash");
-  const [lines, setLines] = useState<Line[]>([newLine()]);
+  const [productCategoryFilter, setProductCategoryFilter] = useState("all");
+  const [initialProductScreen, setInitialProductScreen] =
+    useState<"list" | "detail" | "add" | "edit">("list");
 
   const [collectionCustomer, setCollectionCustomer] = useState("");
   const [collectionAmount, setCollectionAmount] = useState("");
+  const [collectionDate, setCollectionDate] = useState(() =>
+    new Date().toISOString().slice(0, 10)
+  );
 
   const [report, setReport] = useState("Purchase Register");
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
   const [reportParty, setReportParty] = useState("");
 
-  const [detail, setDetail] = useState<Transaction | null>(null);
+  const [authNotice, setAuthNotice] = useState("");
 
   function notify(type: "success" | "error", message: string) {
     setNotice({ type, message });
     window.setTimeout(() => setNotice(null), 4500);
   }
 
-  async function loadData() {
+  const loadData = useCallback(async () => {
     setLoading(true);
 
     const endpoints = [
@@ -240,26 +159,28 @@ function App() {
 
     setUnavailable(failed);
     setLoading(false);
-  }
+  }, []);
 
   useEffect(() => {
-    void loadData();
-  }, []);
+    if (authStatus === "authenticated")
+      void loadData();
+  }, [authStatus, loadData]);
+
+  async function signOut() {
+    try {
+      await logout();
+    } catch {
+      setAuthNotice("The server could not confirm logout. The local session was cleared.");
+    }
+  }
 
   useEffect(() => {
     setSearch("");
     setStatus("all");
+    setCategoryFilter("all");
     setShowMaster(false);
     setEditing(null);
-    setPartyId("");
-    setLines([newLine()]);
   }, [page]);
-
-  const isMaster =
-    page === "Categories" ||
-    page === "Products" ||
-    page === "Customers" ||
-    page === "Suppliers";
 
   function currentItems(): Item[] {
     if (page === "Categories") return categories;
@@ -299,6 +220,80 @@ function App() {
     setShowMaster(true);
   }
 
+  async function saveProductFromSteps(
+    values: ProductFormValues,
+    editingId?: number
+  ): Promise<Item | null> {
+    const payload = {
+      name: values.name.trim(),
+      category: values.category.trim(),
+      purchasePrice: Number(values.purchasePrice),
+      sellingPrice: Number(values.sellingPrice),
+    };
+
+    setSaving(true);
+    try {
+      const saved = await api<Item>(
+        editingId ? `Products/${editingId}` : "Products",
+        {
+          method: editingId ? "PUT" : "POST",
+          body: JSON.stringify(payload),
+        }
+      );
+      notify(
+        "success",
+        `Product ${editingId ? "updated" : "added"} successfully.`
+      );
+      await loadData();
+      return saved;
+    } catch (error) {
+      notify(
+        "error",
+        error instanceof Error ? error.message : "Unable to save product."
+      );
+      return null;
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function toggleStatusFor(endpoint: string, item: Item) {
+    if (togglingId !== null) return;
+
+    const nextStatus = !active(item);
+    setTogglingId(item.id);
+
+    try {
+      const updated = await api<Item>(`${endpoint}/${item.id}/status`, {
+        method: "PATCH",
+        body: JSON.stringify({ isActive: nextStatus }),
+      });
+
+      if (endpoint === "Categories") {
+        setCategories((prev) =>
+          prev.map((c) => (c.id === item.id ? { ...c, ...updated } : c))
+        );
+      } else if (endpoint === "Products") {
+        setProducts((prev) =>
+          prev.map((p) => (p.id === item.id ? { ...p, ...updated } : p))
+        );
+      }
+
+      notify(
+        "success",
+        `${item.name} ${updated.isActive !== false ? "activated" : "deactivated"}.`
+      );
+      await loadData();
+    } catch (error) {
+      notify(
+        "error",
+        error instanceof Error ? error.message : "Unable to update status."
+      );
+    } finally {
+      setTogglingId(null);
+    }
+  }
+
   async function saveMaster(event: FormEvent) {
     event.preventDefault();
 
@@ -320,16 +315,23 @@ function App() {
     }
 
     if (page === "Products") {
+      const purchasePrice = Number(master.purchasePrice);
+      const sellingPrice = Number(master.sellingPrice);
+      if (
+        !Number.isFinite(purchasePrice) ||
+        purchasePrice <= 0 ||
+        !Number.isFinite(sellingPrice) ||
+        sellingPrice <= 0
+      ) {
+        notify("error", "Enter positive product prices.");
+        return;
+      }
+
       payload = {
         ...payload,
-        code: master.code.trim(),
         category: master.category.trim(),
-        categoryId: master.categoryId
-          ? Number(master.categoryId)
-          : undefined,
-        unit: master.unit,
-        purchasePrice: Number(master.purchasePrice),
-        sellingPrice: Number(master.sellingPrice),
+        purchasePrice,
+        sellingPrice,
       };
     }
 
@@ -358,14 +360,14 @@ function App() {
         });
       }
 
+      setShowMaster(false);
+
       notify(
         "success",
         `${page.slice(0, -1)} ${
           editing ? "updated" : "added"
         } successfully.`
       );
-
-      setShowMaster(false);
       await loadData();
     } catch (error) {
       notify(
@@ -377,36 +379,12 @@ function App() {
     }
   }
 
-  async function toggleStatus(item: Item) {
-    const nextStatus = !active(item);
-
-    const confirmed = window.confirm(
-      `${nextStatus ? "Activate" : "Deactivate"} ${item.name}?`
-    );
-
-    if (!confirmed) return;
-
-    try {
-      await api(`${endpointName()}/${item.id}/status`, {
-        method: "PATCH",
-        body: JSON.stringify({ isActive: nextStatus }),
-      });
-
-      notify(
-        "success",
-        `${item.name} ${
-          nextStatus ? "activated" : "deactivated"
-        }.`
-      );
-
-      await loadData();
-    } catch (error) {
-      notify(
-        "error",
-        error instanceof Error ? error.message : "Unable to update status."
-      );
-    }
-  }
+  const productCategories = Array.from(
+    new Set([
+      ...categories.map((c) => c.name).filter(Boolean),
+      ...products.map((p) => p.category ?? "").filter(Boolean),
+    ])
+  ).sort((a, b) => a.localeCompare(b));
 
   const filteredItems = currentItems().filter((item) => {
     const query = search.toLowerCase();
@@ -414,113 +392,73 @@ function App() {
     const matchesSearch =
       item.name.toLowerCase().includes(query) ||
       String(item.code ?? "").toLowerCase().includes(query) ||
-      String(item.phone ?? "").includes(query);
+      String(item.phone ?? "").includes(query) ||
+      String(item.id).includes(query);
 
     const matchesStatus =
       status === "all" ||
       (status === "active" && active(item)) ||
       (status === "inactive" && !active(item));
 
-    return matchesSearch && matchesStatus;
+    const matchesCategory =
+      (page !== "Products" && page !== "Inventory") ||
+      categoryFilter === "all" ||
+      (item.category ?? "") === categoryFilter;
+
+    return matchesSearch && matchesStatus && matchesCategory;
   });
 
-  function updateLine(index: number, key: keyof Line, value: string) {
-    setLines((previous) =>
-      previous.map((line, i) => {
-        if (i !== index) return line;
-
-        const updated = { ...line, [key]: value };
-
-        if (key === "productId") {
-          const product = products.find(
-            (p) => p.id === Number(value)
-          );
-
-          if (product) {
-            updated.unitPrice = String(
-              page === "Purchases"
-                ? product.purchasePrice ?? ""
-                : product.sellingPrice ?? ""
-            );
-          }
-        }
-
-        return updated;
-      })
-    );
-  }
-
-  const transactionTotal = lines.reduce(
-    (sum, line) =>
-      sum + Number(line.quantity || 0) * Number(line.unitPrice || 0),
-    0
-  );
-
-  async function saveTransaction(event: FormEvent) {
-    event.preventDefault();
-
-    if (!partyId) {
-      notify("error", "Please select a customer or supplier.");
-      return;
-    }
-
-    if (
-      lines.some(
-        (line) =>
-          !line.productId ||
-          !Number.isInteger(Number(line.quantity)) ||
-          Number(line.quantity) <= 0 ||
-          Number(line.unitPrice) <= 0
-      )
-    ) {
-      notify("error", "Enter valid products, quantities and prices.");
-      return;
-    }
-
-    /*
-      Existing backend supports one product per request.
-      Multiple-line transactions need a backend update.
-      Do not silently save partial multi-line transactions.
-    */
-    if (lines.length !== 1) {
-      notify(
-        "error",
-        "Multiple-product saving requires the backend transaction API update."
-      );
-      return;
-    }
-
-    const line = lines[0];
-
-    const payload = {
-      productId: Number(line.productId),
-      quantity: Number(line.quantity),
-      unitPrice: Number(line.unitPrice),
-      ...(page === "Purchases"
-        ? { supplierId: Number(partyId) }
-        : {
-            customerId: Number(partyId),
-            paymentType,
-          }),
-    };
-
+  async function savePurchase(payload: {
+    supplierId: number;
+    purchaseDate?: string;
+    notes?: string;
+    idempotencyKey: string;
+    items: { productId: number; quantity: number; unitPrice: number }[];
+  }): Promise<boolean> {
     setSaving(true);
-
     try {
-      await api(page, {
+      await api("Purchases", {
         method: "POST",
         body: JSON.stringify(payload),
       });
-
-      notify("success", `${page.slice(0, -1)} saved successfully.`);
-      setLines([newLine()]);
-      setPartyId("");
+      notify("success", "Purchase saved successfully.");
       await loadData();
+      return true;
     } catch (error) {
       notify(
         "error",
-        error instanceof Error ? error.message : "Transaction failed."
+        error instanceof Error ? error.message : "Purchase failed."
       );
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function saveSale(payload: {
+    customerId: number;
+    paymentType: string;
+    paidAmount: number;
+    saleDate?: string;
+    notes?: string;
+    idempotencyKey: string;
+    items: { productId: number; quantity: number; unitPrice: number }[];
+  }): Promise<boolean> {
+    setSaving(true);
+    try {
+      await api("Sales", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      notify("success", "Sale saved successfully.");
+      await loadData();
+      return true;
+    } catch (error) {
+      notify(
+        "error",
+        error instanceof Error ? error.message : "Sale failed."
+      );
+      return false;
     } finally {
       setSaving(false);
     }
@@ -531,10 +469,25 @@ function App() {
 
     const amount = Number(collectionAmount);
 
-    if (!collectionCustomer || amount <= 0) {
+    if (!collectionCustomer || !Number.isFinite(amount) || amount <= 0) {
       notify("error", "Select customer and enter a valid amount.");
       return;
     }
+
+    const selectedCustomer = customers.find(
+      (c) => String(c.id) === collectionCustomer
+    );
+    if (
+      selectedCustomer &&
+      amount > (selectedCustomer.outstandingAmount ?? 0)
+    ) {
+      notify("error", "Collection amount exceeds customer outstanding.");
+      return;
+    }
+
+    const isoDate = collectionDate
+      ? new Date(`${collectionDate}T00:00:00Z`).toISOString()
+      : undefined;
 
     setSaving(true);
 
@@ -544,6 +497,7 @@ function App() {
         body: JSON.stringify({
           customerId: Number(collectionCustomer),
           amount,
+          collectionDate: isoDate,
         }),
       });
 
@@ -561,35 +515,6 @@ function App() {
     }
   }
 
-  const totalStock = products.reduce(
-    (sum, product) => sum + (product.stock ?? 0),
-    0
-  );
-
-  const totalOutstanding = customers.reduce(
-    (sum, customer) => sum + (customer.outstandingAmount ?? 0),
-    0
-  );
-
-  const totalPurchases = purchases.reduce(
-    (sum, purchase) => sum + (purchase.totalAmount ?? 0),
-    0
-  );
-
-  const totalSales = sales.reduce(
-    (sum, sale) => sum + (sale.totalAmount ?? 0),
-    0
-  );
-
-  const totalCollections = collections.reduce(
-    (sum, collection) => sum + (collection.amount ?? 0),
-    0
-  );
-
-  function getProduct(id?: number) {
-    return products.find((p) => p.id === id)?.name ?? "-";
-  }
-
   function getCustomer(id?: number) {
     return customers.find((c) => c.id === id)?.name ?? "-";
   }
@@ -597,49 +522,6 @@ function App() {
   function getSupplier(id?: number) {
     return suppliers.find((s) => s.id === id)?.name ?? "-";
   }
-
-  const stats = [
-    {
-      title: "Active Products",
-      value: String(products.filter(active).length),
-      icon: Package,
-    },
-    {
-      title: "Customers",
-      value: String(customers.filter(active).length),
-      icon: Users,
-    },
-    {
-      title: "Suppliers",
-      value: String(suppliers.filter(active).length),
-      icon: Truck,
-    },
-    {
-      title: "Total Stock",
-      value: String(totalStock),
-      icon: Boxes,
-    },
-    {
-      title: "Total Sales",
-      value: money(totalSales),
-      icon: Receipt,
-    },
-    {
-      title: "Total Purchases",
-      value: money(totalPurchases),
-      icon: ShoppingCart,
-    },
-    {
-      title: "Outstanding",
-      value: money(totalOutstanding),
-      icon: Wallet,
-    },
-    {
-      title: "Collections",
-      value: money(totalCollections),
-      icon: BarChart3,
-    },
-  ];
 
   const reportOptions = [
     "Purchase Register",
@@ -770,6 +652,27 @@ function App() {
     );
   }
 
+  if (authStatus === "checking") {
+    return (
+      <main className="auth-loading" role="status" aria-live="polite">
+        <span className="auth-spinner" aria-hidden="true" />
+        <p>Checking your administrator session...</p>
+      </main>
+    );
+  }
+
+  if (authStatus !== "authenticated") {
+    return (
+      <LoginPage
+        onLogin={async (email, password) => {
+          setAuthNotice("");
+          await login(email, password);
+        }}
+        notice={authNotice || sessionNotice || undefined}
+      />
+    );
+  }
+
   return (
     <div className="erp">
       {sidebar && (
@@ -801,6 +704,10 @@ function App() {
               className={page === name ? "nav-active" : ""}
               onClick={() => {
                 setPage(name);
+                if (name === "Products") {
+                  setProductCategoryFilter("all");
+                  setInitialProductScreen("list");
+                }
                 setSidebar(false);
               }}
             >
@@ -836,6 +743,7 @@ function App() {
           </div>
 
           <div className="top-right">
+            <InstallPwaButton />
             <button
               className="icon-button"
               title="Refresh"
@@ -846,8 +754,16 @@ function App() {
 
             <div className="admin-chip">
               <div className="avatar">A</div>
-              <span>Admin</span>
+              <span>{user?.email ?? "Admin"}</span>
             </div>
+            <button
+              className="icon-button"
+              title="Log out"
+              aria-label="Log out"
+              onClick={() => void signOut()}
+            >
+              <LogOut size={18} />
+            </button>
           </div>
         </header>
 
@@ -859,6 +775,13 @@ function App() {
                 Backend unavailable for: {unavailable.join(", ")}.
                 These sections need working API endpoints.
               </span>
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => void loadData()}
+              >
+                Retry
+              </button>
             </div>
           )}
 
@@ -867,65 +790,51 @@ function App() {
           )}
 
           {page === "Dashboard" && (
-            <>
-              <section className="hero">
-                <div>
-                  <span className="eyebrow">BUSINESS OVERVIEW</span>
-                  <h2>Welcome to Mini ERP</h2>
-                  <p>
-                    Monitor inventory, sales and customer accounts
-                    from one dashboard.
-                  </p>
-                </div>
-                <BarChart3 size={70} strokeWidth={1.2} />
-              </section>
-
-              <div className="stats-grid">
-                {stats.map(({ title, value, icon: Icon }) => (
-                  <div className="stat-card" key={title}>
-                    <div className="stat-icon">
-                      <Icon size={22} />
-                    </div>
-                    <p>{title}</p>
-                    <h3>{value}</h3>
-                  </div>
-                ))}
-              </div>
-
-              <section className="panel">
-                <div className="panel-heading">
-                  <div>
-                    <h2>Inventory Overview</h2>
-                    <p>Current stock across your products</p>
-                  </div>
-
-                  <button
-                    className="secondary-button"
-                    onClick={() => setPage("Inventory")}
-                  >
-                    View Inventory
-                  </button>
-                </div>
-
-                <Table
-                  headers={[
-                    "Product",
-                    "Purchase Price",
-                    "Selling Price",
-                    "Stock",
-                  ]}
-                  rows={products.map((p) => [
-                    p.name,
-                    money(p.purchasePrice),
-                    money(p.sellingPrice),
-                    String(p.stock ?? 0),
-                  ])}
-                />
-              </section>
-            </>
+            <DashboardPage
+              products={products}
+              customers={customers}
+              suppliers={suppliers}
+              purchases={purchases}
+              sales={sales}
+              collections={collections}
+              onNavigate={setPage}
+            />
           )}
 
-          {isMaster && (
+          {page === "Categories" && (
+            <CategoriesPage
+              categories={categories}
+              products={products}
+              togglingId={togglingId}
+              onSelectCategory={(category) => {
+                setProductCategoryFilter(category.name);
+                setInitialProductScreen("list");
+                setPage("Products");
+              }}
+              onAddCategory={openAdd}
+              onEditCategory={openEdit}
+              onToggleCategory={(category) =>
+                void toggleStatusFor("Categories", category)
+              }
+            />
+          )}
+
+          {page === "Products" && (
+            <ProductsPage
+              products={products}
+              categories={categories}
+              initialCategoryFilter={productCategoryFilter}
+              initialScreen={initialProductScreen}
+              saving={saving}
+              onSaveProduct={saveProductFromSteps}
+              onToggleStatus={(product) =>
+                toggleStatusFor("Products", product)
+              }
+              onError={(message) => notify("error", message)}
+            />
+          )}
+
+          {(page === "Customers" || page === "Suppliers") && (
             <>
               <section className="panel">
                 <div className="panel-heading">
@@ -953,6 +862,7 @@ function App() {
                   </div>
 
                   <select
+                    aria-label="Filter by status"
                     value={status}
                     onChange={(e) => setStatus(e.target.value)}
                   >
@@ -962,311 +872,61 @@ function App() {
                   </select>
                 </div>
 
-                {page === "Products" ? (
-                  <Table
-                    headers={[
-                      "ID",
-                      "Product",
-                      "Category",
-                      "Purchase Price",
-                      "Selling Price",
-                      "Stock",
-                      "Status",
-                      "Actions",
-                    ]}
-                    rows={filteredItems.map((p) => [
-                      String(p.id),
-                      p.name,
-                      p.category ??
-                        categories.find(
-                          (c) => c.id === p.categoryId
-                        )?.name ??
-                        "-",
-                      money(p.purchasePrice),
-                      money(p.sellingPrice),
-                      String(p.stock ?? 0),
-                      <Status item={p} />,
-                      <Actions
-                        item={p}
-                        edit={() => openEdit(p)}
-                        toggle={() => void toggleStatus(p)}
-                      />,
-                    ])}
-                  />
-                ) : page === "Categories" ? (
-                  <Table
-                    headers={[
-                      "ID",
-                      "Code",
-                      "Category",
-                      "Description",
-                      "Status",
-                      "Actions",
-                    ]}
-                    rows={filteredItems.map((c) => [
-                      String(c.id),
-                      c.code ?? "-",
-                      c.name,
-                      c.description ?? "-",
-                      <Status item={c} />,
-                      <Actions
-                        item={c}
-                        edit={() => openEdit(c)}
-                        toggle={() => void toggleStatus(c)}
-                      />,
-                    ])}
-                  />
-                ) : (
-                  <Table
-                    headers={[
-                      "ID",
-                      "Name",
-                      "Phone",
-                      "Address",
-                      ...(page === "Customers"
-                        ? ["Outstanding"]
-                        : []),
-                      "Status",
-                      "Actions",
-                    ]}
-                    rows={filteredItems.map((item) => [
-                      String(item.id),
-                      item.name,
-                      item.phone ?? "-",
-                      item.address ?? "-",
-                      ...(page === "Customers"
-                        ? [money(item.outstandingAmount)]
-                        : []),
-                      <Status item={item} />,
-                      <Actions
-                        item={item}
-                        edit={() => openEdit(item)}
-                        toggle={() => void toggleStatus(item)}
-                      />,
-                    ])}
-                  />
-                )}
-              </section>
-            </>
-          )}
-
-          {(page === "Purchases" || page === "Sales") && (
-            <>
-              <section className="panel">
-                <div className="panel-heading">
-                  <div>
-                    <h2>New {page.slice(0, -1)}</h2>
-                    <p>
-                      Enter transaction details and review the total.
-                    </p>
-                  </div>
-                </div>
-
-                <form onSubmit={saveTransaction}>
-                  <div className="form-grid">
-                    <Field
-                      label={
-                        page === "Purchases" ? "Supplier" : "Customer"
-                      }
-                    >
-                      <select
-                        required
-                        value={partyId}
-                        onChange={(e) => setPartyId(e.target.value)}
-                      >
-                        <option value="">Select</option>
-
-                        {(page === "Purchases"
-                          ? suppliers
-                          : customers
-                        )
-                          .filter(active)
-                          .map((item) => (
-                            <option key={item.id} value={item.id}>
-                              {item.name}
-                            </option>
-                          ))}
-                      </select>
-                    </Field>
-
-                    {page === "Sales" && (
-                      <Field label="Payment Type">
-                        <select
-                          value={paymentType}
-                          onChange={(e) =>
-                            setPaymentType(e.target.value)
-                          }
-                        >
-                          <option>Cash</option>
-                          <option>Credit</option>
-                        </select>
-                      </Field>
-                    )}
-                  </div>
-
-                  <div className="line-list">
-                    {lines.map((line, index) => (
-                      <div className="line-row" key={index}>
-                        <Field label="Product">
-                          <select
-                            required
-                            value={line.productId}
-                            onChange={(e) =>
-                              updateLine(
-                                index,
-                                "productId",
-                                e.target.value
-                              )
-                            }
-                          >
-                            <option value="">Select product</option>
-
-                            {products.filter(active).map((p) => (
-                              <option key={p.id} value={p.id}>
-                                {p.name}
-                                {page === "Sales"
-                                  ? ` — Stock: ${p.stock ?? 0}`
-                                  : ""}
-                              </option>
-                            ))}
-                          </select>
-                        </Field>
-
-                        <Field label="Quantity">
-                          <input
-                            type="number"
-                            min="1"
-                            step="1"
-                            required
-                            value={line.quantity}
-                            onChange={(e) =>
-                              updateLine(
-                                index,
-                                "quantity",
-                                e.target.value
-                              )
-                            }
-                          />
-                        </Field>
-
-                        <Field label="Unit Price">
-                          <input
-                            type="number"
-                            min="0.01"
-                            step="0.01"
-                            required
-                            value={line.unitPrice}
-                            onChange={(e) =>
-                              updateLine(
-                                index,
-                                "unitPrice",
-                                e.target.value
-                              )
-                            }
-                          />
-                        </Field>
-
-                        <Field label="Line Total">
-                          <div className="calculated">
-                            {money(
-                              Number(line.quantity) *
-                                Number(line.unitPrice)
-                            )}
-                          </div>
-                        </Field>
-
-                        <button
-                          type="button"
-                          className="icon-button delete-button"
-                          disabled={lines.length === 1}
-                          onClick={() =>
-                            setLines((previous) =>
-                              previous.filter((_, i) => i !== index)
-                            )
-                          }
-                        >
-                          <Trash2 size={18} />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-
-                  <div className="transaction-footer">
-                    <button
-                      type="button"
-                      className="secondary-button"
-                      onClick={() =>
-                        setLines((previous) => [
-                          ...previous,
-                          newLine(),
-                        ])
-                      }
-                    >
-                      <Plus size={17} />
-                      Add Item
-                    </button>
-
-                    <div className="transaction-total">
-                      <span>Grand Total</span>
-                      <strong>{money(transactionTotal)}</strong>
-                    </div>
-
-                    <button
-                      type="submit"
-                      className="primary-button"
-                      disabled={saving}
-                    >
-                      {saving ? "Saving..." : `Save ${page.slice(0, -1)}`}
-                    </button>
-                  </div>
-
-                  {lines.length > 1 && (
-                    <p className="form-hint">
-                      Multiple-item form preview available.
-                      Backend upgrade required before saving multiple items.
-                    </p>
-                  )}
-                </form>
-              </section>
-
-              <section className="panel">
-                <div className="panel-heading">
-                  <div>
-                    <h2>{page} History</h2>
-                    <p>Completed transactions</p>
-                  </div>
-                </div>
-
                 <Table
                   headers={[
                     "ID",
-                    "Date",
-                    page === "Purchases" ? "Supplier" : "Customer",
-                    "Amount",
-                    "Details",
+                    "Name",
+                    "Phone",
+                    "Address",
+                    ...(page === "Customers"
+                      ? ["Outstanding"]
+                      : []),
+                    "Actions",
                   ]}
-                  rows={(page === "Purchases"
-                    ? purchases
-                    : sales
-                  ).map((item) => [
-                    String(item.id),
-                    dateText(
-                      item.purchaseDate ?? item.saleDate
-                    ),
-                    page === "Purchases"
-                      ? getSupplier(item.supplierId)
-                      : getCustomer(item.customerId),
-                    money(item.totalAmount),
-                    <button
-                      className="icon-button"
-                      onClick={() => setDetail(item)}
-                    >
-                      <Eye size={19} />
-                    </button>,
+                  rows={filteredItems.map((item) => [
+                    <span key={`party-id-${item.id}`} className="id-cell">
+                      {formatId(
+                        page === "Customers" ? "CUS" : "SUP",
+                        item.id
+                      )}
+                    </span>,
+                    item.name,
+                    item.phone ?? "-",
+                    item.address ?? "-",
+                    ...(page === "Customers"
+                      ? [money(item.outstandingAmount)]
+                      : []),
+                    <Actions
+                      key={`party-actions-${item.id}`}
+                      item={item}
+                      edit={() => openEdit(item)}
+                    />,
                   ])}
                 />
               </section>
             </>
+          )}
+
+          {page === "Purchases" && (
+            <PurchasesPage
+              purchases={purchases}
+              suppliers={suppliers}
+              products={products}
+              saving={saving}
+              onSavePurchase={savePurchase}
+              onError={(message) => notify("error", message)}
+            />
+          )}
+
+          {page === "Sales" && (
+            <SalesPage
+              sales={sales}
+              customers={customers}
+              products={products}
+              saving={saving}
+              onSaveSale={saveSale}
+              onError={(message) => notify("error", message)}
+            />
           )}
 
           {page === "Inventory" && (
@@ -1287,6 +947,19 @@ function App() {
                     onChange={(e) => setSearch(e.target.value)}
                   />
                 </div>
+
+                <select
+                  aria-label="Filter inventory by category"
+                  value={categoryFilter}
+                  onChange={(e) => setCategoryFilter(e.target.value)}
+                >
+                  <option value="all">All Categories</option>
+                  {productCategories.map((categoryName) => (
+                    <option key={categoryName} value={categoryName}>
+                      {categoryName}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <Table
@@ -1296,23 +969,44 @@ function App() {
                   "Purchase Price",
                   "Selling Price",
                   "Current Stock",
+                  "Stock Alert",
                   "Status",
                 ]}
                 rows={products
-                  .filter((p) =>
-                    p.name.toLowerCase().includes(search.toLowerCase())
+                  .filter(
+                    (p) =>
+                      p.name.toLowerCase().includes(search.toLowerCase()) &&
+                      (categoryFilter === "all" ||
+                        (p.category ?? "") === categoryFilter)
                   )
-                  .map((p) => [
-                    p.name,
-                    p.category ??
-                      categories.find((c) => c.id === p.categoryId)
-                        ?.name ??
-                      "-",
-                    money(p.purchasePrice),
-                    money(p.sellingPrice),
-                    String(p.stock ?? 0),
-                    <Status item={p} />,
-                  ])}
+                  .map((p) => {
+                    const stockQty = p.stock ?? 0;
+                    const alertLabel =
+                      stockQty <= 0
+                        ? "Out of Stock"
+                        : stockQty <= 10
+                          ? "Low Stock"
+                          : "In Stock";
+                    return [
+                      p.name,
+                      p.category ??
+                        categories.find((c) => c.id === p.categoryId)
+                          ?.name ??
+                        "-",
+                      money(p.purchasePrice),
+                      money(p.sellingPrice),
+                      String(stockQty),
+                      <span
+                        key={`inventory-alert-${p.id}`}
+                        className={`status ${
+                          stockQty <= 10 ? "inactive" : "active"
+                        }`}
+                      >
+                        {alertLabel}
+                      </span>,
+                      <Status key={`inventory-status-${p.id}`} item={p} />,
+                    ];
+                  })}
               />
             </section>
           )}
@@ -1346,6 +1040,16 @@ function App() {
                       </select>
                     </Field>
 
+                    <Field label="Current Outstanding">
+                      <div className="calculated">
+                        {money(
+                          customers.find(
+                            (c) => String(c.id) === collectionCustomer
+                          )?.outstandingAmount ?? 0
+                        )}
+                      </div>
+                    </Field>
+
                     <Field label="Collection Amount">
                       <input
                         type="number"
@@ -1360,6 +1064,14 @@ function App() {
                       />
                     </Field>
 
+                    <Field label="Collection Date">
+                      <input
+                        type="date"
+                        value={collectionDate}
+                        onChange={(e) => setCollectionDate(e.target.value)}
+                      />
+                    </Field>
+
                     <button
                       className="primary-button form-button"
                       disabled={saving}
@@ -1368,6 +1080,9 @@ function App() {
                     </button>
                   </div>
                 </form>
+                <p className="product-inventory-note">
+                  This database currently stores collection customer, amount, and date only.
+                </p>
               </section>
 
               <section className="panel">
@@ -1379,12 +1094,16 @@ function App() {
                 </div>
 
                 <Table
-                  headers={["ID", "Date", "Customer", "Amount"]}
+                  headers={["ID", "Date", "Customer", "Mode", "Amount", "Notes"]}
                   rows={collections.map((c) => [
-                    String(c.id),
+                    <span key={`col-id-${c.id}`} className="id-cell">
+                      {formatId("COL", c.id)}
+                    </span>,
                     dateText(c.collectionDate),
                     getCustomer(c.customerId),
+                    c.paymentMode ?? "Cash",
                     money(c.amount),
+                    c.notes ?? "-",
                   ])}
                 />
               </section>
@@ -1661,40 +1380,6 @@ function App() {
         </div>
       )}
 
-      {detail && (
-        <div className="modal-overlay">
-          <div className="modal">
-            <div className="modal-heading">
-              <h2>Transaction #{detail.id}</h2>
-
-              <button
-                className="icon-button"
-                onClick={() => setDetail(null)}
-              >
-                <X size={22} />
-              </button>
-            </div>
-
-            <div className="detail-grid">
-              <span>Product</span>
-              <strong>{getProduct(detail.productId)}</strong>
-
-              <span>Quantity</span>
-              <strong>{detail.quantity ?? "-"}</strong>
-
-              <span>Unit Price</span>
-              <strong>{money(detail.unitPrice)}</strong>
-
-              <span>Payment</span>
-              <strong>{detail.paymentType ?? "-"}</strong>
-
-              <span>Total</span>
-              <strong>{money(detail.totalAmount)}</strong>
-            </div>
-          </div>
-        </div>
-      )}
-
       {notice && (
         <div className={`toast ${notice.type}`}>
           {notice.type === "success" ? (
@@ -1711,107 +1396,6 @@ function App() {
           </button>
         </div>
       )}
-    </div>
-  );
-}
-
-function Field({
-  label,
-  children,
-}: {
-  label: string;
-  children: ReactNode;
-}) {
-  return (
-    <label className="field">
-      <span>{label}</span>
-      {children}
-    </label>
-  );
-}
-
-function Status({ item }: { item: Item }) {
-  return (
-    <span className={`status ${active(item) ? "active" : "inactive"}`}>
-      {active(item) ? "Active" : "Inactive"}
-    </span>
-  );
-}
-
-function Actions({
-  item,
-  edit,
-  toggle,
-}: {
-  item: Item;
-  edit: () => void;
-  toggle: () => void;
-}) {
-  return (
-    <div className="actions">
-      <button
-        className="icon-button"
-        title="Edit"
-        onClick={edit}
-      >
-        <Pencil size={17} />
-      </button>
-
-      <button
-        className="icon-button"
-        title={active(item) ? "Deactivate" : "Activate"}
-        onClick={toggle}
-      >
-        {active(item) ? (
-          <Archive size={17} />
-        ) : (
-          <RotateCcw size={17} />
-        )}
-      </button>
-    </div>
-  );
-}
-
-function Table({
-  headers,
-  rows,
-}: {
-  headers: string[];
-  rows: ReactNode[][];
-}) {
-  return (
-    <div className="table-wrapper">
-      <table>
-        <thead>
-          <tr>
-            {headers.map((header) => (
-              <th key={header}>{header}</th>
-            ))}
-          </tr>
-        </thead>
-
-        <tbody>
-          {rows.length === 0 ? (
-            <tr>
-              <td colSpan={headers.length}>
-                <div className="empty-state">
-                  <Package size={30} strokeWidth={1.4} />
-                  <strong>No records found</strong>
-                  <span>Records will appear here when available.</span>
-                </div>
-              </td>
-            </tr>
-          ) : (
-            rows.map((row, index) => (
-              <tr key={index}>
-                {row.map((cell, cellIndex) => (
-                  <td key={cellIndex}>{cell}</td>
-                ))}
-              </tr>
-            ))
-          )}
-        </tbody>
-      </table>
     </div>
   );
 }
